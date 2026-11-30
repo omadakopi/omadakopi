@@ -610,6 +610,11 @@ function cetakViaRawBT(d) {
     const enc = new TextEncoder();
     const bytes = [];
     const cmd = (...b) => bytes.push(...b);
+	if (logoRaster) {
+    const { bytesPerBaris: bpb, tinggi, data } = logoRaster;
+    cmd(0x1D, 0x76, 0x30, 0x00, bpb & 0xFF, bpb >> 8, tinggi & 0xFF, tinggi >> 8);
+    data.forEach(b => bytes.push(b));
+	}
     const teks = (s) => bytes.push(...enc.encode(ascii(s) + '\n'));
     const tebal = (aktif) => cmd(0x1B, 0x45, aktif ? 1 : 0);
     const rata = (n) => cmd(0x1B, 0x61, n);   // 0 kiri, 1 tengah
@@ -649,8 +654,51 @@ function cetakViaRawBT(d) {
     bytes.forEach(b => biner += String.fromCharCode(b));
     window.location.href = `intent:base64,${btoa(biner)}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;`;
 }
+
+// ===== Logo untuk RawBT =====
+const LEBAR_DOT = LEBAR_STRUK >= 48 ? 576 : 384;   // lebar kepala cetak: 58mm = 384, 80mm = 576
+const LEBAR_LOGO_DOT = 220;                        // lebar logo di struk (maksimal sama dengan LEBAR_DOT)
+let logoRaster = null;                             // data logo siap cetak
+
+function siapkanLogoRaster() {
+    if (!LOGO_STRUK) return;
+    const img = new Image();
+    img.onload = () => {
+        try {
+            const w = LEBAR_LOGO_DOT;
+            const h = Math.round(img.height * (w / img.width));
+            const canvas = document.createElement('canvas');
+            canvas.width = LEBAR_DOT;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, LEBAR_DOT, h);
+            ctx.drawImage(img, (LEBAR_DOT - w) / 2, 0, w, h);   // logo di tengah
+
+            const px = ctx.getImageData(0, 0, LEBAR_DOT, h).data;
+            const bytesPerBaris = LEBAR_DOT / 8;
+            const data = [];
+            for (let y = 0; y < h; y++) {
+                for (let xb = 0; xb < bytesPerBaris; xb++) {
+                    let byte = 0;
+                    for (let bit = 0; bit < 8; bit++) {
+                        const i = (y * LEBAR_DOT + xb * 8 + bit) * 4;
+                        const terang = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+                        if (terang < 128) byte |= (0x80 >> bit);   // gelap = titik tercetak
+                    }
+                    data.push(byte);
+                }
+            }
+            logoRaster = { bytesPerBaris, tinggi: h, data };
+        } catch (e) {
+            console.warn("Logo tidak dapat disiapkan:", e);
+        }
+    };
+    img.src = LOGO_STRUK;
+}
         // Inisialisasi awal
         renderMenu(dataMenu);
+		siapkanLogoRaster();
     </script>
 </body>
 </html>
